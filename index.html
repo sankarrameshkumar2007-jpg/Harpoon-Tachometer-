@@ -3,19 +3,37 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sample HTML5 Game</title>
+  <title>Star Voyager</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <main class="game-container">
-    <header class="game-header">
-      <h1>Sample Game</h1>
-      <p class="subtitle">Use Arrow keys or WASD to move</p>
-    </header>
+    <div class="game-stage">
+      <canvas id="gameCanvas" width="800" height="500">
+        Your browser does not support the HTML5 canvas element.
+      </canvas>
 
-    <canvas id="gameCanvas" width="800" height="500">
-      Your browser does not support the HTML5 canvas element.
-    </canvas>
+      <div id="mainMenu" class="menu-overlay" role="dialog" aria-labelledby="gameTitle">
+        <div class="menu-card">
+          <p class="menu-badge">ARCADE SPACE ODYSSEY</p>
+          <h1 id="gameTitle" class="game-title">STAR VOYAGER</h1>
+          <p class="game-tagline">Pilot your ship through the endless cosmos.</p>
+
+          <button id="startBtn" class="start-btn" type="button">
+            Start Game
+          </button>
+
+          <section class="instructions" aria-label="Game instructions">
+            <h2>Instructions</h2>
+            <ul>
+              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> — Move your ship</li>
+              <li>Stay within the sector boundaries</li>
+              <li>Press <kbd>Esc</kbd> during play to return to the menu</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
   </main>
 
   <script src="games.js"></script>
