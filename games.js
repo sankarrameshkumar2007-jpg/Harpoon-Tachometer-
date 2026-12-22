@@ -149,6 +149,7 @@ const gameState = {
   hitCooldown: 0,
   paused: false,
   particles: [],
+  unlockedLevel: Number(localStorage.getItem("starVoyagerUnlocked") || 1),
   flywheels: {
     // Coupled driver (left) and driven (right) flywheels
     driver: {
@@ -183,7 +184,31 @@ const gameState = {
   },
 };
 
+function unlockNextLevel(currentNum) {
+  const next = Math.min(5, currentNum + 1);
+  if (next > gameState.unlockedLevel) {
+    gameState.unlockedLevel = next;
+    try {
+      localStorage.setItem("starVoyagerUnlocked", String(next));
+    } catch (_) {}
+  }
+  syncLevelButtons();
+}
+
+function syncLevelButtons() {
+  const btns = [level1Btn, level2Btn, level3Btn, level4Btn, level5Btn];
+  btns.forEach((btn, idx) => {
+    if (!btn) return;
+    const lvlNum = idx + 1;
+    const locked = lvlNum > gameState.unlockedLevel;
+    btn.disabled = locked;
+    btn.style.opacity = locked ? "0.45" : "1";
+    btn.style.cursor = locked ? "not-allowed" : "pointer";
+  });
+}
+
 function startLevel(num) {
+  if (num > gameState.unlockedLevel) return;
   gameState.screen = "playing";
   gameState.player.x = canvas.width / 2;
   gameState.player.y = canvas.height - 90;
@@ -838,6 +863,7 @@ function updateLevelObjectives(deltaTime) {
 
   if (lvl.movedDone && lvl.harpoonDone && lvl.flywheelDone) {
     lvl.complete = true;
+    unlockNextLevel(lvl.number);
   }
 }
 
@@ -2150,6 +2176,7 @@ function gameLoop(timestamp) {
 
 function initGame() {
   setupInput();
+  syncLevelButtons();
   requestAnimationFrame(gameLoop);
 }
 
