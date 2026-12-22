@@ -75,6 +75,16 @@ const gameState = {
   polarityBlocks: createPolarityBlocks(),
   polarityLinks: [], // active magnetic interactions detected each frame
   bridges: [], // stable bridges formed by paired opposite-polarity blocks
+  level: {
+    number: 1,
+    name: "Calm Cloud Dock",
+    moveDist: 0,
+    movedDone: false,
+    harpoonDone: false,
+    flywheelCharge: 0, // 0..1 while driver RPM >= 18
+    flywheelDone: false,
+    complete: false,
+  },
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension, snapTimer }
   brokenCables: [], // active cable breaking animations + spark bursts
@@ -122,6 +132,17 @@ function startGame() {
   gameState.player.fireCooldown = 0;
   gameState.harpoons = [];
   gameState.tether = null;
+  gameState.brokenCables = [];
+  gameState.level = {
+    number: 1,
+    name: "Calm Cloud Dock",
+    moveDist: 0,
+    movedDone: false,
+    harpoonDone: false,
+    flywheelCharge: 0,
+    flywheelDone: false,
+    complete: false,
+  };
   mainMenu.classList.add("hidden");
 }
 
@@ -375,6 +396,9 @@ function updateHarpoons(deltaTime) {
           tension: 0,
           snapTimer: 0,
         };
+        if (gameState.level && !gameState.level.harpoonDone) {
+          gameState.level.harpoonDone = true;
+        }
         harpoons.splice(i, 1);
         continue;
       }
@@ -609,6 +633,38 @@ function isPlayerOnBridge() {
   return false;
 }
 
+function updateLevelObjectives(deltaTime) {
+  const lvl = gameState.level;
+  if (!lvl || lvl.complete) return;
+
+  // Objective 1: Basic movement
+  const speed = Math.hypot(gameState.player.vx, gameState.player.vy);
+  if (!lvl.movedDone) {
+    lvl.moveDist += speed * deltaTime;
+    if (lvl.moveDist >= 140) {
+      lvl.movedDone = true;
+    }
+  }
+
+  // Objective 3: Spin coupled flywheels to 18+ RPM
+  const radToRpm = 60 / (Math.PI * 2);
+  const driverRpm = Math.abs(gameState.flywheels.driver.angularVel * radToRpm);
+  if (!lvl.flywheelDone) {
+    if (driverRpm >= 18) {
+      lvl.flywheelCharge = Math.min(1, lvl.flywheelCharge + deltaTime * 0.55);
+      if (lvl.flywheelCharge >= 1) {
+        lvl.flywheelDone = true;
+      }
+    } else {
+      lvl.flywheelCharge = Math.max(0, lvl.flywheelCharge - deltaTime * 0.25);
+    }
+  }
+
+  if (lvl.movedDone && lvl.harpoonDone && lvl.flywheelDone) {
+    lvl.complete = true;
+  }
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
@@ -618,6 +674,7 @@ function update(deltaTime) {
   updateBrokenCables(deltaTime);
 
   if (gameState.screen !== "playing") return;
+  updateLevelObjectives(deltaTime);
 
   const { player, keys, mouse } = gameState;
   if (player.fireCooldown > 0) {
@@ -1454,6 +1511,66 @@ function drawBrokenCables() {
   }
 }
 
+function drawLevelPanel() {
+  const lvl = gameState.level;
+  if (!lvl) return;
+
+  const x = 16;
+  const y = canvas.height - 108;
+  const w = 264;
+  const h = 92;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+  ctx.strokeStyle = lvl.complete ? "#34d399" : "rgba(56, 189, 248, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = lvl.complete ? "#34d399" : "#7dd3fc";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.fillText(`LEVEL ${lvl.number}: ${lvl.name.toUpperCase()}`, x + 12, y + 20);
+
+  const items = [
+    { done: lvl.movedDone, text: "Fly ship (WASD / Arrows)" },
+    { done: lvl.harpoonDone, text: "Latch harpoon (Click / Space)" },
+    {
+      done: lvl.flywheelDone,
+      text: `Spin flywheels 18+ RPM (${Math.round(lvl.flywheelCharge * 100)}%)`,
+    },
+  ];
+
+  ctx.font = "11px system-ui, sans-serif";
+  items.forEach((item, idx) => {
+    const iy = y + 40 + idx * 19;
+    ctx.fillStyle = item.done ? "#34d399" : "#e2e8f0";
+    ctx.fillText(`${item.done ? "✓" : "○"} ${item.text}`, x + 12, iy);
+  });
+
+  // Celebration banner when Level 1 is cleared
+  if (lvl.complete) {
+    ctx.fillStyle = "rgba(6, 78, 59, 0.9)";
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(canvas.width / 2 - 140, 20, 280, 44, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ecfdf5";
+    ctx.font = "bold 15px system-ui, sans-serif";
+    ctx.fillText("★ LEVEL 1 COMPLETE! ★", canvas.width / 2, 41);
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText("Calm Cloud Dock mastered — ESC for Menu", canvas.width / 2, 56);
+  }
+
+  ctx.restore();
+}
+
 function render() {
   drawSpaceBackground();
   drawFlywheels();
@@ -1466,6 +1583,7 @@ function render() {
     drawPlayer();
     drawReticle();
     drawTachometer();
+    drawLevelPanel();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
