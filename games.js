@@ -5,6 +5,7 @@ const startBtn = document.getElementById("startBtn");
 const level1Btn = document.getElementById("level1Btn");
 const level2Btn = document.getElementById("level2Btn");
 const level3Btn = document.getElementById("level3Btn");
+const level4Btn = document.getElementById("level4Btn");
 
 function createStars(count) {
   return Array.from({ length: count }, () => ({
@@ -149,7 +150,19 @@ function startLevel(num) {
   gameState.polarityBlocks = createPolarityBlocks();
   gameState.hazards = num === 3 ? createCableHazards() : [];
 
-  if (num === 3) {
+  if (num === 4) {
+    gameState.hazards = createCableHazards();
+    gameState.level = {
+      number: 4,
+      name: "Split Lane Reactor",
+      upperCharge: 0,
+      lowerCharge: 0,
+      timeLeft: 45,
+      failed: false,
+      targetRpm: 26,
+      complete: false,
+    };
+  } else if (num === 3) {
     gameState.level = {
       number: 3,
       name: "Turbulent Whale Clouds",
@@ -294,6 +307,7 @@ function setupInput() {
   if (level1Btn) level1Btn.addEventListener("click", () => startLevel(1));
   if (level2Btn) level2Btn.addEventListener("click", () => startLevel(2));
   if (level3Btn) level3Btn.addEventListener("click", () => startLevel(3));
+  if (level4Btn) level4Btn.addEventListener("click", () => startLevel(4));
 
   canvas.addEventListener("mousemove", updateMousePosition);
 
@@ -750,6 +764,28 @@ function updateLevelObjectives(deltaTime) {
   }
 }
 
+function updateLevel4(deltaTime) {
+  const lvl = gameState.level;
+  if (!lvl || lvl.number !== 4 || lvl.complete || lvl.failed) return;
+
+  lvl.timeLeft = Math.max(0, lvl.timeLeft - deltaTime);
+  if (lvl.timeLeft <= 0) {
+    lvl.failed = true;
+    return;
+  }
+
+  const midY = canvas.height / 2;
+  if (gameState.player.y < midY) {
+    lvl.upperCharge = Math.min(1, lvl.upperCharge + deltaTime * 0.22);
+  } else {
+    lvl.lowerCharge = Math.min(1, lvl.lowerCharge + deltaTime * 0.22);
+  }
+
+  if (lvl.upperCharge >= 1 && lvl.lowerCharge >= 1) {
+    lvl.complete = true;
+  }
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
@@ -761,6 +797,7 @@ function update(deltaTime) {
 
   if (gameState.screen !== "playing") return;
   updateLevelObjectives(deltaTime);
+  updateLevel4(deltaTime);
 
   const { player, keys, mouse } = gameState;
   if (player.fireCooldown > 0) {
@@ -1695,8 +1732,56 @@ function drawHazards() {
   }
 }
 
+function drawSplitLaneReactor() {
+  if (!gameState.level || gameState.level.number !== 4) return;
+  const lvl = gameState.level;
+  const midY = canvas.height / 2;
+
+  ctx.save();
+  // Central reactor divider beam creating upper & lower split pathways
+  const pulse = 0.65 + 0.35 * Math.sin(gameState.elapsed * 6);
+  ctx.strokeStyle = `rgba(244, 114, 182, ${pulse})`;
+  ctx.lineWidth = 4;
+  ctx.setLineDash([16, 10]);
+  ctx.beginPath();
+  ctx.moveTo(90, midY);
+  ctx.lineTo(canvas.width - 90, midY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Lane labels
+  ctx.font = "bold 10px system-ui, sans-serif";
+  ctx.fillStyle = "rgba(125, 211, 252, 0.85)";
+  ctx.fillText("UPPER REACTOR LANE", 100, midY - 12);
+  ctx.fillStyle = "rgba(196, 181, 253, 0.85)";
+  ctx.fillText("LOWER REACTOR LANE", 100, midY + 20);
+
+  // Countdown timer badge
+  ctx.textAlign = "center";
+  ctx.fillStyle = lvl.timeLeft < 10 ? "#ef4444" : "#fde047";
+  ctx.font = "bold 14px ui-monospace, monospace";
+  ctx.fillText(`TIME: ${Math.max(0, lvl.timeLeft).toFixed(1)}s`, canvas.width / 2, 26);
+
+  // Dual-target reactor indicators (upper & lower flywheels)
+  const drawTarget = (x, y, label, pct, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.fillText(label, x, y + 3);
+  };
+  drawTarget(140, 115, `UP ${Math.round(lvl.upperCharge * 100)}%`, lvl.upperCharge, "#38bdf8");
+  drawTarget(140, 385, `LO ${Math.round(lvl.lowerCharge * 100)}%`, lvl.lowerCharge, "#a78bfa");
+
+  ctx.restore();
+}
+
 function render() {
   drawSpaceBackground();
+  drawSplitLaneReactor();
   drawFlywheels();
   drawPolarityBlocks();
   drawHazards();
