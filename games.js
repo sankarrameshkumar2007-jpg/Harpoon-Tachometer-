@@ -74,6 +74,7 @@ const gameState = {
   platforms: createFloatingPlatforms(),
   polarityBlocks: createPolarityBlocks(),
   polarityLinks: [], // active magnetic interactions detected each frame
+  bridges: [], // stable bridges formed by paired opposite-polarity blocks
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension }
   flywheels: {
@@ -420,7 +421,10 @@ function updateFlywheels(deltaTime) {
 function updatePolarityBlocks(deltaTime) {
   const blocks = gameState.polarityBlocks;
   const links = [];
+  const bridges = [];
   const detectRange = 175;
+  const bridgeRange = 118;
+  const bridgeSpan = 96;
   const strength = 24000;
 
   // Pairwise polarity detection & magnetic force
@@ -436,20 +440,37 @@ function updatePolarityBlocks(deltaTime) {
         const nx = dx / dist;
         const ny = dy / dist;
         const samePolarity = a.polarity === b.polarity;
-        const dir = samePolarity ? -1 : 1; // repel same, attract opposite
-        const force = Math.min(220, strength / (dist * dist));
 
-        a.vx += nx * force * dir * deltaTime;
-        a.vy += ny * force * dir * deltaTime;
-        b.vx -= nx * force * dir * deltaTime;
-        b.vy -= ny * force * dir * deltaTime;
+        if (!samePolarity && dist <= bridgeRange) {
+          // Stabilize opposite-polarity pair into a locked energy bridge
+          const spanDiff = dist - bridgeSpan;
+          const stabilizeForce = spanDiff * 9;
+          a.vx += nx * stabilizeForce * deltaTime;
+          a.vy += ny * stabilizeForce * deltaTime;
+          b.vx -= nx * stabilizeForce * deltaTime;
+          b.vy -= ny * stabilizeForce * deltaTime;
+
+          // Gently level the bridge vertically for easier crossing
+          const yDiff = b.y - a.y;
+          a.vy += yDiff * 1.4 * deltaTime;
+          b.vy -= yDiff * 1.4 * deltaTime;
+
+          bridges.push({ a, b, dist });
+        } else {
+          const dir = samePolarity ? -1 : 1; // repel same, attract opposite
+          const force = Math.min(220, strength / (dist * dist));
+          a.vx += nx * force * dir * deltaTime;
+          a.vy += ny * force * dir * deltaTime;
+          b.vx -= nx * force * dir * deltaTime;
+          b.vy -= ny * force * dir * deltaTime;
+        }
 
         links.push({
           ax: a.x,
           ay: a.y,
           bx: b.x,
           by: b.y,
-          type: samePolarity ? "repel" : "attract",
+          type: samePolarity ? "repel" : dist <= bridgeRange ? "bridge" : "attract",
           intensity: 1 - dist / detectRange,
         });
 
@@ -495,6 +516,26 @@ function updatePolarityBlocks(deltaTime) {
   }
 
   gameState.polarityLinks = links;
+  gameState.bridges = bridges;
+}
+
+function isPlayerOnBridge() {
+  const { player, bridges } = gameState;
+  for (const br of bridges) {
+    const abx = br.b.x - br.a.x;
+    const aby = br.b.y - br.a.y;
+    const abLenSq = abx * abx + aby * aby || 1;
+    const t = Math.max(
+      0,
+      Math.min(1, ((player.x - br.a.x) * abx + (player.y - br.a.y) * aby) / abLenSq)
+    );
+    const closestX = br.a.x + t * abx;
+    const closestY = br.a.y + t * aby;
+    if (Math.hypot(player.x - closestX, player.y - closestY) <= 22) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function update(deltaTime) {
@@ -1179,10 +1220,11 @@ function drawTachometer() {
 }
 
 function drawPolarityBlocks() {
-  const { polarityBlocks, polarityLinks } = gameState;
+  const { polarityBlocks, polarityLinks, bridges } = gameState;
 
   // Draw active polarity detection links first
   for (const link of polarityLinks) {
+    if (link.type === "bridge") continue; // rendered as a solid bridge below
     const isAttract = link.type === "attract";
     ctx.save();
     ctx.strokeStyle = isAttract
@@ -1203,6 +1245,53 @@ function drawPolarityBlocks() {
     ctx.font = "bold 9px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(isAttract ? "ATTRACT" : "REPEL", mx, my - 5);
+    ctx.restore();
+  }
+
+  // Draw stable magnetic bridges formed by paired opposite-polarity blocks
+  for (const br of bridges) {
+    const angle = Math.atan2(br.b.y - br.a.y, br.b.x - br.a.x);
+    const mx = (br.a.x + br.b.x) / 2;
+    const my = (br.a.y + br.b.y) / 2;
+    const len = br.dist;
+
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(angle);
+
+    // Outer bridge glow
+    ctx.fillStyle = "rgba(52, 211, 153, 0.22)";
+    ctx.beginPath();
+    ctx.roundRect(-len / 2, -13, len, 26, 6);
+    ctx.fill();
+
+    // Solid magnetic deck
+    ctx.fillStyle = "rgba(6, 78, 59, 0.85)";
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-len / 2, -8, len, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Energy slats across the bridge
+    ctx.strokeStyle = "rgba(167, 243, 208, 0.7)";
+    ctx.lineWidth = 2;
+    for (let sx = -len / 2 + 16; sx < len / 2 - 12; sx += 16) {
+      ctx.beginPath();
+      ctx.moveTo(sx, -6);
+      ctx.lineTo(sx, 6);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Badge
+    ctx.save();
+    ctx.fillStyle = "#6ee7b7";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("STABLE BRIDGE", mx, my - 16);
     ctx.restore();
   }
 
@@ -1275,6 +1364,12 @@ function render() {
       ctx.fillStyle = "#e2e8f0";
       ctx.font = "11px system-ui, sans-serif";
       ctx.fillText(`Cable Tension: ${pct}%`, 184, 48);
+    }
+
+    if (isPlayerOnBridge()) {
+      ctx.fillStyle = "#34d399";
+      ctx.font = "bold 12px system-ui, sans-serif";
+      ctx.fillText("✓ CROSSING STABLE BRIDGE", 16, 68);
     }
   }
 }
