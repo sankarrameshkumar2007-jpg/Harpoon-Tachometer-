@@ -51,41 +51,118 @@ const gameState = {
   elapsed: 0,
   running: true,
   keys: new Set(),
+  mouse: {
+    x: canvas.width / 2,
+    y: canvas.height / 2 - 120,
+    leftDown: false,
+    rightDown: false,
+    active: false,
+  },
   stars: createStars(130),
   clouds: createClouds(10),
   whales: createWhales(),
   platforms: createFloatingPlatforms(),
+  harpoons: [],
   player: {
-    x: canvas.width / 2 - 20,
-    y: canvas.height / 2 - 20,
+    x: canvas.width / 2,
+    y: canvas.height - 90,
     width: 40,
-    height: 40,
-    speed: 260,
+    height: 44,
+    speed: 280,
+    angle: -Math.PI / 2,
     color: "#38bdf8",
+    fireCooldown: 0,
+    thrusting: false,
   },
 };
 
 function startGame() {
   gameState.screen = "playing";
-  gameState.player.x = canvas.width / 2 - gameState.player.width / 2;
+  gameState.player.x = canvas.width / 2;
   gameState.player.y = canvas.height - 90;
+  gameState.player.angle = -Math.PI / 2;
+  gameState.player.fireCooldown = 0;
+  gameState.harpoons = [];
   mainMenu.classList.add("hidden");
 }
 
 function showMenu() {
   gameState.screen = "menu";
   gameState.keys.clear();
+  gameState.mouse.leftDown = false;
+  gameState.mouse.rightDown = false;
+  gameState.harpoons = [];
   mainMenu.classList.remove("hidden");
+}
+
+function updateMousePosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  gameState.mouse.x = (event.clientX - rect.left) * scaleX;
+  gameState.mouse.y = (event.clientY - rect.top) * scaleY;
+  gameState.mouse.active = true;
+}
+
+function fireHarpoon() {
+  const { player, harpoons } = gameState;
+  if (player.fireCooldown > 0) return;
+
+  const noseDist = 24;
+  const startX = player.x + Math.cos(player.angle) * noseDist;
+  const startY = player.y + Math.sin(player.angle) * noseDist;
+  const speed = 640;
+
+  harpoons.push({
+    x: startX,
+    y: startY,
+    vx: Math.cos(player.angle) * speed,
+    vy: Math.sin(player.angle) * speed,
+    angle: player.angle,
+    state: "out", // "out" | "retract"
+    maxRange: 300,
+    distance: 0,
+  });
+
+  player.fireCooldown = 0.35;
 }
 
 function setupInput() {
   startBtn.addEventListener("click", startGame);
+
+  canvas.addEventListener("mousemove", updateMousePosition);
+
+  canvas.addEventListener("mousedown", (event) => {
+    updateMousePosition(event);
+    if (gameState.screen !== "playing") return;
+    if (event.button === 0) {
+      gameState.mouse.leftDown = true;
+      fireHarpoon();
+    } else if (event.button === 2) {
+      gameState.mouse.rightDown = true;
+    }
+  });
+
+  window.addEventListener("mouseup", (event) => {
+    if (event.button === 0) gameState.mouse.leftDown = false;
+    if (event.button === 2) gameState.mouse.rightDown = false;
+  });
+
+  canvas.addEventListener("contextmenu", (event) => {
+    if (gameState.screen === "playing") {
+      event.preventDefault();
+    }
+  });
 
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (key === "escape" && gameState.screen === "playing") {
       showMenu();
       return;
+    }
+    if (key === " " && gameState.screen === "playing") {
+      event.preventDefault();
+      fireHarpoon();
     }
     gameState.keys.add(key);
   });
@@ -123,6 +200,38 @@ function updateEnvironment(deltaTime) {
   }
 }
 
+function updateHarpoons(deltaTime) {
+  const { player, harpoons } = gameState;
+  const retractSpeed = 760;
+
+  for (let i = harpoons.length - 1; i >= 0; i--) {
+    const h = harpoons[i];
+    if (h.state === "out") {
+      const stepX = h.vx * deltaTime;
+      const stepY = h.vy * deltaTime;
+      h.x += stepX;
+      h.y += stepY;
+      h.distance += Math.hypot(stepX, stepY);
+
+      const outOfBounds =
+        h.x < 0 || h.x > canvas.width || h.y < 0 || h.y > canvas.height;
+      if (h.distance >= h.maxRange || outOfBounds) {
+        h.state = "retract";
+      }
+    } else {
+      const dx = player.x - h.x;
+      const dy = player.y - h.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 22) {
+        harpoons.splice(i, 1);
+      } else {
+        h.x += (dx / dist) * retractSpeed * deltaTime;
+        h.y += (dy / dist) * retractSpeed * deltaTime;
+      }
+    }
+  }
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
@@ -130,7 +239,11 @@ function update(deltaTime) {
 
   if (gameState.screen !== "playing") return;
 
-  const { player, keys } = gameState;
+  const { player, keys, mouse } = gameState;
+  if (player.fireCooldown > 0) {
+    player.fireCooldown = Math.max(0, player.fireCooldown - deltaTime);
+  }
+
   let dx = 0;
   let dy = 0;
 
@@ -139,18 +252,41 @@ function update(deltaTime) {
   if (keys.has("arrowup") || keys.has("w")) dy -= 1;
   if (keys.has("arrowdown") || keys.has("s")) dy += 1;
 
-  if (dx !== 0 && dy !== 0) {
+  if (dx === 0 && dy === 0 && mouse.rightDown) {
+    const mdx = mouse.x - player.x;
+    const mdy = mouse.y - player.y;
+    const mdist = Math.hypot(mdx, mdy);
+    if (mdist > 10) {
+      dx = mdx / mdist;
+      dy = mdy / mdist;
+    }
+  } else if (dx !== 0 && dy !== 0) {
     const inv = 1 / Math.SQRT2;
     dx *= inv;
     dy *= inv;
   }
 
+  player.thrusting = dx !== 0 || dy !== 0;
   player.x += dx * player.speed * deltaTime;
   player.y += dy * player.speed * deltaTime;
 
   // Keep player inside canvas bounds
-  player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
-  player.y = Math.max(0, Math.min(canvas.height - player.height, player.y));
+  const pad = 24;
+  player.x = Math.max(pad, Math.min(canvas.width - pad, player.x));
+  player.y = Math.max(pad, Math.min(canvas.height - pad, player.y));
+
+  // Aim ship toward mouse cursor
+  if (mouse.active) {
+    player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  } else if (player.thrusting) {
+    player.angle = Math.atan2(dy, dx);
+  }
+
+  if (mouse.leftDown && player.fireCooldown <= 0) {
+    fireHarpoon();
+  }
+
+  updateHarpoons(deltaTime);
 }
 
 function drawPlanet() {
@@ -381,25 +517,115 @@ function drawSpaceBackground() {
   }
 }
 
+function drawHarpoons() {
+  const { player, harpoons } = gameState;
+
+  for (const h of harpoons) {
+    // Glowing tether line
+    ctx.save();
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.85)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(player.x, player.y);
+    ctx.lineTo(h.x, h.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Harpoon spearhead
+    ctx.translate(h.x, h.y);
+    ctx.rotate(h.angle);
+    ctx.shadowColor = "#38bdf8";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#e0f2fe";
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-8, -6);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-8, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawPlayer() {
   const { player } = gameState;
-  const cx = player.x + player.width / 2;
 
   ctx.save();
-  ctx.fillStyle = player.color;
+  ctx.translate(player.x, player.y);
+  ctx.rotate(player.angle);
+
+  // Engine thruster flame
+  const flameLen = player.thrusting ? 14 + Math.random() * 8 : 7 + Math.random() * 3;
+  ctx.fillStyle = player.thrusting ? "#fb923c" : "#f59e0b";
   ctx.beginPath();
-  ctx.moveTo(cx, player.y);
-  ctx.lineTo(player.x + player.width, player.y + player.height);
-  ctx.lineTo(cx, player.y + player.height - 10);
-  ctx.lineTo(player.x, player.y + player.height);
+  ctx.moveTo(-14, -5);
+  ctx.lineTo(-14 - flameLen, 0);
+  ctx.lineTo(-14, 5);
   ctx.closePath();
   ctx.fill();
 
-  // Thruster glow
-  ctx.fillStyle = "#f59e0b";
+  // Wings
+  ctx.fillStyle = "#0284c7";
   ctx.beginPath();
-  ctx.arc(cx, player.y + player.height - 2, 5, 0, Math.PI * 2);
+  ctx.moveTo(4, 0);
+  ctx.lineTo(-14, -20);
+  ctx.lineTo(-8, -6);
+  ctx.lineTo(-8, 6);
+  ctx.lineTo(-14, 20);
+  ctx.closePath();
   ctx.fill();
+
+  // Hull
+  ctx.fillStyle = player.color;
+  ctx.beginPath();
+  ctx.moveTo(22, 0);
+  ctx.lineTo(-14, -12);
+  ctx.lineTo(-10, 0);
+  ctx.lineTo(-14, 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cockpit canopy
+  ctx.fillStyle = "#e0f2fe";
+  ctx.beginPath();
+  ctx.ellipse(4, 0, 7, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Harpoon cannon tip
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(16, 0);
+  ctx.lineTo(25, 0);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawReticle() {
+  const { mouse } = gameState;
+  if (!mouse.active) return;
+
+  ctx.save();
+  ctx.translate(mouse.x, mouse.y);
+  ctx.strokeStyle = "rgba(125, 211, 252, 0.7)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 9, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(-14, 0);
+  ctx.lineTo(-6, 0);
+  ctx.moveTo(6, 0);
+  ctx.lineTo(14, 0);
+  ctx.moveTo(0, -14);
+  ctx.lineTo(0, -6);
+  ctx.moveTo(0, 6);
+  ctx.lineTo(0, 14);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -407,10 +633,12 @@ function render() {
   drawSpaceBackground();
 
   if (gameState.screen === "playing") {
+    drawHarpoons();
     drawPlayer();
+    drawReticle();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText("Press ESC for Menu", 16, 26);
+    ctx.fillText("WASD/Arrows: Fly · Mouse: Aim · Click/Space: Harpoon · Right-Click: Steer · ESC: Menu", 16, 26);
   }
 }
 
