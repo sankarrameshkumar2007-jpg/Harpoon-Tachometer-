@@ -2,6 +2,8 @@ const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const mainMenu = document.getElementById("mainMenu");
 const startBtn = document.getElementById("startBtn");
+const level1Btn = document.getElementById("level1Btn");
+const level2Btn = document.getElementById("level2Btn");
 
 function createStars(count) {
   return Array.from({ length: count }, () => ({
@@ -246,6 +248,8 @@ function fireHarpoon() {
 
 function setupInput() {
   startBtn.addEventListener("click", startGame);
+  if (level1Btn) level1Btn.addEventListener("click", () => startLevel(1));
+  if (level2Btn) level2Btn.addEventListener("click", () => startLevel(2));
 
   canvas.addEventListener("mousemove", updateMousePosition);
 
