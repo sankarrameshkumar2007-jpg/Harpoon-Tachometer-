@@ -64,6 +64,25 @@ const gameState = {
   platforms: createFloatingPlatforms(),
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension }
+  flywheels: {
+    // Coupled driver (left) and driven (right) flywheels
+    driver: {
+      x: 380,
+      y: 255,
+      radius: 34,
+      teeth: 12,
+      angle: 0,
+      angularVel: 1.4, // rad/s (positive = clockwise)
+    },
+    driven: {
+      x: 380 + 34 + 24, // meshed center-to-center distance (r1 + r2)
+      y: 255,
+      radius: 24,
+      teeth: 8,
+      angle: Math.PI / 8, // offset so teeth mesh cleanly
+      angularVel: 0, // calculated from driver shaft speed
+    },
+  },
   player: {
     x: canvas.width / 2,
     y: canvas.height - 90,
@@ -370,10 +389,26 @@ function updateTether(deltaTime) {
   }
 }
 
+function updateFlywheels(deltaTime) {
+  const { driver, driven } = gameState.flywheels;
+
+  // Slightly boost driver speed when player is tethered to a nearby dock
+  const targetOmega = gameState.tether ? 2.4 : 1.4;
+  driver.angularVel += (targetOmega - driver.angularVel) * Math.min(1, deltaTime * 3);
+
+  // Coupled shaft speed calculation: ω2 = -ω1 * (r1 / r2) (opposite direction)
+  const ratio = driver.radius / driven.radius;
+  driven.angularVel = -driver.angularVel * ratio;
+
+  driver.angle += driver.angularVel * deltaTime;
+  driven.angle += driven.angularVel * deltaTime;
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
   updateEnvironment(deltaTime);
+  updateFlywheels(deltaTime);
 
   if (gameState.screen !== "playing") return;
 
@@ -835,8 +870,89 @@ function drawTether() {
   ctx.restore();
 }
 
+function drawSingleFlywheel(fw, color, dirLabel) {
+  ctx.save();
+  ctx.translate(fw.x, fw.y);
+  ctx.rotate(fw.angle);
+
+  // Gear teeth
+  ctx.fillStyle = "#334155";
+  const toothCount = fw.teeth;
+  for (let i = 0; i < toothCount; i++) {
+    const a = (i / toothCount) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillRect(fw.radius - 2, -4, 7, 8);
+    ctx.restore();
+  }
+
+  // Outer rim
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, fw.radius - 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner body
+  ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+  ctx.beginPath();
+  ctx.arc(0, 0, fw.radius - 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spokes
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.6)";
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * (fw.radius - 6), Math.sin(a) * (fw.radius - 6));
+    ctx.stroke();
+  }
+
+  // Reference marker dot on rim so rotation direction is easy to read
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath();
+  ctx.arc(fw.radius - 10, 0, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Center shaft hub
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Direction indicator label below flywheel
+  ctx.save();
+  ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
+  ctx.font = "10px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(dirLabel, fw.x, fw.y + fw.radius + 16);
+  ctx.restore();
+}
+
+function drawFlywheels() {
+  const { driver, driven } = gameState.flywheels;
+
+  // Coupling frame behind the two shafts
+  ctx.save();
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(driver.x, driver.y);
+  ctx.lineTo(driven.x, driven.y);
+  ctx.stroke();
+  ctx.restore();
+
+  drawSingleFlywheel(driver, "#38bdf8", "CW");
+  drawSingleFlywheel(driven, "#a78bfa", "CCW");
+}
+
 function render() {
   drawSpaceBackground();
+  drawFlywheels();
 
   if (gameState.screen === "playing") {
     drawTether();
@@ -850,6 +966,20 @@ function render() {
       16,
       26
     );
+
+    // Live coupled shaft speed readout
+    const { driver, driven } = gameState.flywheels;
+    const radToRpm = 60 / (Math.PI * 2);
+    const rpm1 = (driver.angularVel * radToRpm).toFixed(1);
+    const rpm2 = (driven.angularVel * radToRpm).toFixed(1);
+    const ratio = (driver.radius / driven.radius).toFixed(2);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.fillRect(canvas.width - 226, 12, 210, 48);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.fillText(`Driver Shaft: +${rpm1} RPM (CW)`, canvas.width - 216, 29);
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillText(`Driven Shaft: ${rpm2} RPM (CCW ${ratio}x)`, canvas.width - 216, 48);
 
     if (gameState.tether) {
       const pct = Math.round(gameState.tether.tension * 100);
