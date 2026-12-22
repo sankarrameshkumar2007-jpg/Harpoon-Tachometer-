@@ -45,6 +45,16 @@ function createFloatingPlatforms() {
   ];
 }
 
+function createPolarityBlocks() {
+  return [
+    { x: 150, y: 155, vx: 0, vy: 0, size: 32, polarity: 1, label: "+" },
+    { x: 255, y: 205, vx: 0, vy: 0, size: 32, polarity: -1, label: "−" },
+    { x: 525, y: 150, vx: 0, vy: 0, size: 32, polarity: 1, label: "+" },
+    { x: 645, y: 315, vx: 0, vy: 0, size: 32, polarity: -1, label: "−" },
+    { x: 240, y: 395, vx: 0, vy: 0, size: 32, polarity: 1, label: "+" },
+  ];
+}
+
 const gameState = {
   screen: "menu", // "menu" | "playing"
   lastTime: 0,
@@ -62,6 +72,8 @@ const gameState = {
   clouds: createClouds(10),
   whales: createWhales(),
   platforms: createFloatingPlatforms(),
+  polarityBlocks: createPolarityBlocks(),
+  polarityLinks: [], // active magnetic interactions detected each frame
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension }
   flywheels: {
@@ -405,11 +417,92 @@ function updateFlywheels(deltaTime) {
   driven.angle += driven.angularVel * deltaTime;
 }
 
+function updatePolarityBlocks(deltaTime) {
+  const blocks = gameState.polarityBlocks;
+  const links = [];
+  const detectRange = 175;
+  const strength = 24000;
+
+  // Pairwise polarity detection & magnetic force
+  for (let i = 0; i < blocks.length; i++) {
+    const a = blocks[i];
+    for (let j = i + 1; j < blocks.length; j++) {
+      const b = blocks[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 1;
+
+      if (dist < detectRange) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const samePolarity = a.polarity === b.polarity;
+        const dir = samePolarity ? -1 : 1; // repel same, attract opposite
+        const force = Math.min(220, strength / (dist * dist));
+
+        a.vx += nx * force * dir * deltaTime;
+        a.vy += ny * force * dir * deltaTime;
+        b.vx -= nx * force * dir * deltaTime;
+        b.vy -= ny * force * dir * deltaTime;
+
+        links.push({
+          ax: a.x,
+          ay: a.y,
+          bx: b.x,
+          by: b.y,
+          type: samePolarity ? "repel" : "attract",
+          intensity: 1 - dist / detectRange,
+        });
+
+        // Prevent overlap on contact
+        const minDist = (a.size + b.size) * 0.58;
+        if (dist < minDist) {
+          const overlap = (minDist - dist) * 0.5;
+          a.x -= nx * overlap;
+          a.y -= ny * overlap;
+          b.x += nx * overlap;
+          b.y += ny * overlap;
+        }
+      }
+    }
+  }
+
+  // Integrate block motion with gentle damping and bounds
+  const drag = Math.exp(-2.8 * deltaTime);
+  for (const b of blocks) {
+    // Subtle hover drift
+    b.vy += Math.sin(gameState.elapsed * 1.5 + b.x * 0.02) * 8 * deltaTime;
+
+    b.vx *= drag;
+    b.vy *= drag;
+    b.x += b.vx * deltaTime;
+    b.y += b.vy * deltaTime;
+
+    const pad = b.size / 2 + 12;
+    if (b.x < pad) {
+      b.x = pad;
+      b.vx = Math.abs(b.vx) * 0.5;
+    } else if (b.x > canvas.width - pad) {
+      b.x = canvas.width - pad;
+      b.vx = -Math.abs(b.vx) * 0.5;
+    }
+    if (b.y < pad + 40) {
+      b.y = pad + 40;
+      b.vy = Math.abs(b.vy) * 0.5;
+    } else if (b.y > canvas.height - pad) {
+      b.y = canvas.height - pad;
+      b.vy = -Math.abs(b.vy) * 0.5;
+    }
+  }
+
+  gameState.polarityLinks = links;
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
   updateEnvironment(deltaTime);
   updateFlywheels(deltaTime);
+  updatePolarityBlocks(deltaTime);
 
   if (gameState.screen !== "playing") return;
 
@@ -1085,9 +1178,78 @@ function drawTachometer() {
   ctx.restore();
 }
 
+function drawPolarityBlocks() {
+  const { polarityBlocks, polarityLinks } = gameState;
+
+  // Draw active polarity detection links first
+  for (const link of polarityLinks) {
+    const isAttract = link.type === "attract";
+    ctx.save();
+    ctx.strokeStyle = isAttract
+      ? `rgba(52, 211, 153, ${0.25 + link.intensity * 0.6})`
+      : `rgba(251, 146, 60, ${0.25 + link.intensity * 0.6})`;
+    ctx.lineWidth = 1.5 + link.intensity * 2;
+    ctx.setLineDash(isAttract ? [4, 4] : [8, 4]);
+    ctx.beginPath();
+    ctx.moveTo(link.ax, link.ay);
+    ctx.lineTo(link.bx, link.by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Midpoint status badge
+    const mx = (link.ax + link.bx) / 2;
+    const my = (link.ay + link.by) / 2;
+    ctx.fillStyle = isAttract ? "#34d399" : "#fb923c";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(isAttract ? "ATTRACT" : "REPEL", mx, my - 5);
+    ctx.restore();
+  }
+
+  // Draw each positive / negative block
+  for (const b of polarityBlocks) {
+    const isPos = b.polarity > 0;
+    const mainColor = isPos ? "#fb7185" : "#38bdf8";
+    const glowColor = isPos ? "rgba(251, 113, 133, 0.35)" : "rgba(56, 189, 248, 0.35)";
+    const half = b.size / 2;
+
+    ctx.save();
+    ctx.translate(b.x, b.y);
+
+    // Subtle magnetic field ring
+    ctx.strokeStyle = glowColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, half + 8 + Math.sin(gameState.elapsed * 3 + b.x) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Block body
+    ctx.fillStyle = isPos ? "#4c0519" : "#082f49";
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = mainColor;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.roundRect(-half, -half, b.size, b.size, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Polarity symbol
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 20px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.label, 0, 1);
+
+    ctx.restore();
+  }
+}
+
 function render() {
   drawSpaceBackground();
   drawFlywheels();
+  drawPolarityBlocks();
 
   if (gameState.screen === "playing") {
     drawTether();
