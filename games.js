@@ -4,6 +4,7 @@ const mainMenu = document.getElementById("mainMenu");
 const startBtn = document.getElementById("startBtn");
 const level1Btn = document.getElementById("level1Btn");
 const level2Btn = document.getElementById("level2Btn");
+const level3Btn = document.getElementById("level3Btn");
 
 function createStars(count) {
   return Array.from({ length: count }, () => ({
@@ -39,11 +40,19 @@ function createWhales() {
 
 function createFloatingPlatforms() {
   return [
-    { x: 110, y: 365, width: 150, height: 22, phase: 0.2, glow: "#38bdf8" },
-    { x: 330, y: 315, width: 180, height: 24, phase: 1.4, glow: "#818cf8" },
-    { x: 585, y: 385, width: 145, height: 22, phase: 2.6, glow: "#34d399" },
-    { x: 60, y: 235, width: 95, height: 18, phase: 3.3, glow: "#f472b6" },
-    { x: 645, y: 245, width: 105, height: 18, phase: 4.1, glow: "#38bdf8" },
+    { x: 110, baseX: 110, y: 365, width: 150, height: 22, phase: 0.2, glow: "#38bdf8", moveAmp: 55 },
+    { x: 330, baseX: 330, y: 315, width: 180, height: 24, phase: 1.4, glow: "#818cf8", moveAmp: 75 },
+    { x: 585, baseX: 585, y: 385, width: 145, height: 22, phase: 2.6, glow: "#34d399", moveAmp: 60 },
+    { x: 60, baseX: 60, y: 235, width: 95, height: 18, phase: 3.3, glow: "#f472b6", moveAmp: 45 },
+    { x: 645, baseX: 645, y: 245, width: 105, height: 18, phase: 4.1, glow: "#38bdf8", moveAmp: 50 },
+  ];
+}
+
+function createCableHazards() {
+  return [
+    { x: 260, y: 260, vx: 72, vy: 42, radius: 18, phase: 0 },
+    { x: 520, y: 290, vx: -64, vy: -50, radius: 20, phase: 1.8 },
+    { x: 400, y: 170, vx: 58, vy: 48, radius: 16, phase: 3.2 },
   ];
 }
 
@@ -90,6 +99,7 @@ const gameState = {
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension, snapTimer }
   brokenCables: [], // active cable breaking animations + spark bursts
+  hazards: [], // cable-snapping storm obstacles in Level 3
   flywheels: {
     // Coupled driver (left) and driven (right) flywheels
     driver: {
@@ -124,7 +134,7 @@ const gameState = {
   },
 };
 
-function startGame() {
+function startLevel(num) {
   gameState.screen = "playing";
   gameState.player.x = canvas.width / 2;
   gameState.player.y = canvas.height - 90;
@@ -135,17 +145,50 @@ function startGame() {
   gameState.harpoons = [];
   gameState.tether = null;
   gameState.brokenCables = [];
-  gameState.level = {
-    number: 1,
-    name: "Calm Cloud Dock",
-    moveDist: 0,
-    movedDone: false,
-    harpoonDone: false,
-    flywheelCharge: 0,
-    flywheelDone: false,
-    complete: false,
-  };
+  gameState.platforms = createFloatingPlatforms();
+  gameState.polarityBlocks = createPolarityBlocks();
+  gameState.hazards = num === 3 ? createCableHazards() : [];
+
+  if (num === 3) {
+    gameState.level = {
+      number: 3,
+      name: "Turbulent Whale Clouds",
+      harpoonDone: false,
+      bridgeCrossedDone: false,
+      targetRpm: 28,
+      flywheelCharge: 0,
+      flywheelDone: false,
+      complete: false,
+    };
+  } else if (num === 2) {
+    gameState.level = {
+      number: 2,
+      name: "Floating Shaft Station",
+      bridgeBuiltDone: false,
+      bridgeCrossedDone: false,
+      targetRpm: 22,
+      flywheelCharge: 0,
+      flywheelDone: false,
+      complete: false,
+    };
+  } else {
+    gameState.level = {
+      number: 1,
+      name: "Calm Cloud Dock",
+      moveDist: 0,
+      movedDone: false,
+      harpoonDone: false,
+      targetRpm: 18,
+      flywheelCharge: 0,
+      flywheelDone: false,
+      complete: false,
+    };
+  }
   mainMenu.classList.add("hidden");
+}
+
+function startGame() {
+  startLevel(1);
 }
 
 function showMenu() {
@@ -250,6 +293,7 @@ function setupInput() {
   startBtn.addEventListener("click", startGame);
   if (level1Btn) level1Btn.addEventListener("click", () => startLevel(1));
   if (level2Btn) level2Btn.addEventListener("click", () => startLevel(2));
+  if (level3Btn) level3Btn.addEventListener("click", () => startLevel(3));
 
   canvas.addEventListener("mousemove", updateMousePosition);
 
@@ -330,6 +374,42 @@ function updateEnvironment(deltaTime) {
       whale.x = -140;
     } else if (whale.dir === -1 && whale.x < -140) {
       whale.x = canvas.width + 140;
+    }
+  }
+
+  // Level 3: Moving floating cloud-dock platforms
+  if (gameState.level && gameState.level.number === 3) {
+    for (const p of gameState.platforms) {
+      p.x = p.baseX + Math.sin(gameState.elapsed * 0.9 + p.phase) * p.moveAmp;
+    }
+  }
+}
+
+function updateHazards(deltaTime) {
+  const { hazards, tether, player } = gameState;
+  if (!hazards.length) return;
+
+  for (const hz of hazards) {
+    hz.x += hz.vx * deltaTime;
+    hz.y += hz.vy * deltaTime;
+
+    if (hz.x < 40 || hz.x > canvas.width - 40) hz.vx *= -1;
+    if (hz.y < 70 || hz.y > canvas.height - 50) hz.vy *= -1;
+
+    // Cable-snapping check: distance from hazard center to tether segment
+    if (tether) {
+      const abx = tether.x - player.x;
+      const aby = tether.y - player.y;
+      const abLenSq = abx * abx + aby * aby || 1;
+      const t = Math.max(
+        0,
+        Math.min(1, ((hz.x - player.x) * abx + (hz.y - player.y) * aby) / abLenSq)
+      );
+      const cx = player.x + t * abx;
+      const cy = player.y + t * aby;
+      if (Math.hypot(hz.x - cx, hz.y - cy) <= hz.radius + 4) {
+        snapTether();
+      }
     }
   }
 }
@@ -504,9 +584,10 @@ function updateBrokenCables(deltaTime) {
 function updateFlywheels(deltaTime) {
   const { driver, driven } = gameState.flywheels;
 
-  // Driver speed increases when tethered and rises sharply with cable tension
+  // Faster base speed in Level 3 (Turbulent Whale Clouds)
+  const baseOmega = gameState.level && gameState.level.number === 3 ? 2.15 : 1.4;
   const tensionBoost = gameState.tether ? gameState.tether.tension * 2.1 : 0;
-  const targetOmega = gameState.tether ? 2.1 + tensionBoost : 1.4;
+  const targetOmega = gameState.tether ? Math.max(baseOmega, 2.1) + tensionBoost : baseOmega;
   driver.angularVel += (targetOmega - driver.angularVel) * Math.min(1, deltaTime * 3);
 
   // Coupled shaft speed calculation: ω2 = -ω1 * (r1 / r2) (opposite direction)
@@ -675,6 +756,7 @@ function update(deltaTime) {
   updateEnvironment(deltaTime);
   updateFlywheels(deltaTime);
   updatePolarityBlocks(deltaTime);
+  updateHazards(deltaTime);
   updateBrokenCables(deltaTime);
 
   if (gameState.screen !== "playing") return;
@@ -1575,10 +1657,49 @@ function drawLevelPanel() {
   ctx.restore();
 }
 
+function drawHazards() {
+  for (const hz of gameState.hazards) {
+    const pulse = 0.85 + 0.15 * Math.sin(gameState.elapsed * 8 + hz.phase);
+    ctx.save();
+    ctx.translate(hz.x, hz.y);
+    ctx.rotate(gameState.elapsed * 3.2 + hz.phase);
+
+    // Outer storm aura
+    const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, hz.radius * 1.45);
+    grad.addColorStop(0, "rgba(239, 68, 68, 0.65)");
+    grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, hz.radius * 1.45 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spinning jagged cutter spikes
+    ctx.fillStyle = "#ef4444";
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const spikes = 6;
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const rad = i % 2 === 0 ? hz.radius : hz.radius * 0.52;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
 function render() {
   drawSpaceBackground();
   drawFlywheels();
   drawPolarityBlocks();
+  drawHazards();
 
   if (gameState.screen === "playing") {
     drawTether();
