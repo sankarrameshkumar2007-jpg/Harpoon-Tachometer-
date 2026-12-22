@@ -76,7 +76,8 @@ const gameState = {
   polarityLinks: [], // active magnetic interactions detected each frame
   bridges: [], // stable bridges formed by paired opposite-polarity blocks
   harpoons: [],
-  tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension }
+  tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension, snapTimer }
+  brokenCables: [], // active cable breaking animations + spark bursts
   flywheels: {
     // Coupled driver (left) and driven (right) flywheels
     driver: {
@@ -145,6 +146,51 @@ function updateMousePosition(event) {
 
 function releaseTether() {
   if (!gameState.tether) return;
+  gameState.tether = null;
+}
+
+function snapTether() {
+  const tether = gameState.tether;
+  const { player } = gameState;
+  if (!tether) return;
+
+  const mx = (player.x + tether.x) / 2;
+  const my = (player.y + tether.y) / 2;
+
+  // Create whipping spark burst at the break point
+  const sparks = Array.from({ length: 18 }, () => {
+    const a = Math.random() * Math.PI * 2;
+    const spd = 70 + Math.random() * 190;
+    return {
+      x: mx,
+      y: my,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+      life: 0.45 + Math.random() * 0.35,
+      maxLife: 0.8,
+      color: Math.random() > 0.4 ? "#ef4444" : "#fde047",
+    };
+  });
+
+  gameState.brokenCables.push({
+    x1: player.x,
+    y1: player.y,
+    x2: tether.x,
+    y2: tether.y,
+    mx,
+    my,
+    age: 0,
+    duration: 0.75,
+    sparks,
+  });
+
+  // Small recoil impulse to the ship on snap
+  const dx = player.x - tether.x;
+  const dy = player.y - tether.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  player.vx += (dx / dist) * 95;
+  player.vy += (dy / dist) * 95;
+
   gameState.tether = null;
 }
 
@@ -327,6 +373,7 @@ function updateHarpoons(deltaTime) {
           ...anchor,
           restLength: Math.max(60, dist),
           tension: 0,
+          snapTimer: 0,
         };
         harpoons.splice(i, 1);
         continue;
@@ -396,9 +443,33 @@ function updateTether(deltaTime) {
     tether.tension = Math.max(0, tether.tension - deltaTime * 3);
   }
 
-  // Snap cable if over-stretched wildly
-  if (stretch > 190) {
-    releaseTether();
+  // Snap condition: instant snap if wildly over-stretched, or sustained overload
+  if (tether.tension >= 0.92) {
+    tether.snapTimer += deltaTime;
+  } else {
+    tether.snapTimer = Math.max(0, tether.snapTimer - deltaTime * 1.5);
+  }
+
+  if (stretch > 175 || tether.snapTimer >= 0.85) {
+    snapTether();
+  }
+}
+
+function updateBrokenCables(deltaTime) {
+  const list = gameState.brokenCables;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const bc = list[i];
+    bc.age += deltaTime;
+    for (const s of bc.sparks) {
+      s.x += s.vx * deltaTime;
+      s.y += s.vy * deltaTime;
+      s.vx *= Math.exp(-3 * deltaTime);
+      s.vy *= Math.exp(-3 * deltaTime);
+      s.life = Math.max(0, s.life - deltaTime);
+    }
+    if (bc.age >= bc.duration) {
+      list.splice(i, 1);
+    }
   }
 }
 
@@ -544,6 +615,7 @@ function update(deltaTime) {
   updateEnvironment(deltaTime);
   updateFlywheels(deltaTime);
   updatePolarityBlocks(deltaTime);
+  updateBrokenCables(deltaTime);
 
   if (gameState.screen !== "playing") return;
 
@@ -1335,6 +1407,53 @@ function drawPolarityBlocks() {
   }
 }
 
+function drawBrokenCables() {
+  for (const bc of gameState.brokenCables) {
+    const t = bc.age / bc.duration;
+    const alpha = Math.max(0, 1 - t);
+    const whip = Math.sin(bc.age * 28) * 18 * alpha;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 3 * alpha + 0.5;
+
+    // Ship-side recoiling cable half
+    const end1x = bc.mx + (bc.x1 - bc.mx) * (0.25 + t * 0.75);
+    const end1y = bc.my + (bc.y1 - bc.my) * (0.25 + t * 0.75) + whip;
+    ctx.beginPath();
+    ctx.moveTo(bc.x1, bc.y1);
+    ctx.quadraticCurveTo((bc.x1 + end1x) / 2, (bc.y1 + end1y) / 2 + whip, end1x, end1y);
+    ctx.stroke();
+
+    // Anchor-side recoiling cable half
+    const end2x = bc.mx + (bc.x2 - bc.mx) * (0.25 + t * 0.75);
+    const end2y = bc.my + (bc.y2 - bc.my) * (0.25 + t * 0.75) - whip;
+    ctx.beginPath();
+    ctx.moveTo(bc.x2, bc.y2);
+    ctx.quadraticCurveTo((bc.x2 + end2x) / 2, (bc.y2 + end2y) / 2 - whip, end2x, end2y);
+    ctx.stroke();
+
+    // Spark particles
+    for (const s of bc.sparks) {
+      if (s.life <= 0) continue;
+      ctx.fillStyle = s.color;
+      ctx.globalAlpha = s.life / s.maxLife;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floating alert text
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "#fca5a5";
+    ctx.font = "bold 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("CABLE SNAPPED!", bc.mx, bc.my - 14 - t * 24);
+    ctx.restore();
+  }
+}
+
 function render() {
   drawSpaceBackground();
   drawFlywheels();
@@ -1342,6 +1461,7 @@ function render() {
 
   if (gameState.screen === "playing") {
     drawTether();
+    drawBrokenCables();
     drawHarpoons();
     drawPlayer();
     drawReticle();
