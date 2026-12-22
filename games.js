@@ -392,8 +392,9 @@ function updateTether(deltaTime) {
 function updateFlywheels(deltaTime) {
   const { driver, driven } = gameState.flywheels;
 
-  // Slightly boost driver speed when player is tethered to a nearby dock
-  const targetOmega = gameState.tether ? 2.4 : 1.4;
+  // Driver speed increases when tethered and rises sharply with cable tension
+  const tensionBoost = gameState.tether ? gameState.tether.tension * 2.1 : 0;
+  const targetOmega = gameState.tether ? 2.1 + tensionBoost : 1.4;
   driver.angularVel += (targetOmega - driver.angularVel) * Math.min(1, deltaTime * 3);
 
   // Coupled shaft speed calculation: ω2 = -ω1 * (r1 / r2) (opposite direction)
@@ -950,6 +951,140 @@ function drawFlywheels() {
   drawSingleFlywheel(driven, "#a78bfa", "CCW");
 }
 
+function drawTachometer() {
+  const { driver, driven } = gameState.flywheels;
+  const radToRpm = 60 / (Math.PI * 2);
+  const driverRpm = Math.abs(driver.angularVel * radToRpm);
+  const drivenRpm = Math.abs(driven.angularVel * radToRpm);
+
+  const maxRpm = 40;
+  const warnRpm = 24;
+  const redlineRpm = 30;
+  const clamped = Math.min(maxRpm, driverRpm);
+  const pct = clamped / maxRpm;
+
+  const cx = canvas.width - 102;
+  const cy = 92;
+  const r = 58;
+  const startAngle = Math.PI * 0.8;
+  const endAngle = Math.PI * 2.2;
+  const sweep = endAngle - startAngle;
+  const needleAngle = startAngle + pct * sweep;
+
+  const isRedline = driverRpm >= redlineRpm;
+  const isWarning = !isRedline && driverRpm >= warnRpm;
+  const flash = Math.sin(gameState.elapsed * 14) > 0;
+
+  ctx.save();
+
+  // Gauge panel background
+  ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+  ctx.strokeStyle =
+    isRedline && flash
+      ? "#ef4444"
+      : isWarning
+        ? "#f59e0b"
+        : "rgba(148, 163, 184, 0.35)";
+  ctx.lineWidth = isRedline ? 2.5 : 1.5;
+  ctx.beginPath();
+  ctx.roundRect(canvas.width - 192, 14, 178, 140, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Base dial track
+  ctx.lineWidth = 8;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(51, 65, 85, 0.9)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, startAngle, endAngle);
+  ctx.stroke();
+
+  // Warning zone (amber)
+  const warnStart = startAngle + (warnRpm / maxRpm) * sweep;
+  const redStart = startAngle + (redlineRpm / maxRpm) * sweep;
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.75)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, warnStart, redStart);
+  ctx.stroke();
+
+  // Redline zone (red)
+  ctx.strokeStyle = isRedline && flash ? "#ff4d4f" : "rgba(239, 68, 68, 0.9)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, redStart, endAngle);
+  ctx.stroke();
+
+  // Active speed arc
+  ctx.strokeStyle = isRedline ? "#ef4444" : isWarning ? "#f59e0b" : "#38bdf8";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 9, startAngle, needleAngle);
+  ctx.stroke();
+
+  // Tick marks
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.65)";
+  for (let i = 0; i <= 8; i++) {
+    const a = startAngle + (i / 8) * sweep;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - 12), cy + Math.sin(a) * (r - 12));
+    ctx.lineTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4));
+    ctx.stroke();
+  }
+
+  // Needle
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(needleAngle);
+  ctx.strokeStyle = isRedline ? "#fca5a5" : "#f8fafc";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-10, 0);
+  ctx.lineTo(r - 10, 0);
+  ctx.stroke();
+  ctx.restore();
+
+  // Center hub
+  ctx.fillStyle = isRedline ? "#ef4444" : isWarning ? "#f59e0b" : "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Real-time RPM readouts
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 15px ui-monospace, monospace";
+  ctx.fillText(`${driverRpm.toFixed(1)} RPM`, cx, cy + 28);
+
+  ctx.fillStyle = "#c4b5fd";
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.fillText(`DRIVEN: -${drivenRpm.toFixed(1)} RPM`, cx, cy + 43);
+
+  ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
+  ctx.font = "bold 9px system-ui, sans-serif";
+  ctx.fillText("TACHOMETER · REDLINE 30", cx, 29);
+
+  // Warning signal badge
+  if (isRedline) {
+    ctx.fillStyle = flash ? "#ef4444" : "#991b1b";
+    ctx.beginPath();
+    ctx.roundRect(cx - 46, cy + 48, 92, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.fillText("⚠ REDLINE!", cx, cy + 59);
+  } else if (isWarning) {
+    ctx.fillStyle = flash ? "#f59e0b" : "#92400e";
+    ctx.beginPath();
+    ctx.roundRect(cx - 46, cy + 48, 92, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = "#020617";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.fillText("HIGH RPM", cx, cy + 59);
+  }
+
+  ctx.restore();
+}
+
 function render() {
   drawSpaceBackground();
   drawFlywheels();
@@ -959,6 +1094,7 @@ function render() {
     drawHarpoons();
     drawPlayer();
     drawReticle();
+    drawTachometer();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
@@ -966,20 +1102,6 @@ function render() {
       16,
       26
     );
-
-    // Live coupled shaft speed readout
-    const { driver, driven } = gameState.flywheels;
-    const radToRpm = 60 / (Math.PI * 2);
-    const rpm1 = (driver.angularVel * radToRpm).toFixed(1);
-    const rpm2 = (driven.angularVel * radToRpm).toFixed(1);
-    const ratio = (driver.radius / driven.radius).toFixed(2);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-    ctx.fillRect(canvas.width - 226, 12, 210, 48);
-    ctx.fillStyle = "#7dd3fc";
-    ctx.font = "11px ui-monospace, monospace";
-    ctx.fillText(`Driver Shaft: +${rpm1} RPM (CW)`, canvas.width - 216, 29);
-    ctx.fillStyle = "#c4b5fd";
-    ctx.fillText(`Driven Shaft: ${rpm2} RPM (CCW ${ratio}x)`, canvas.width - 216, 48);
 
     if (gameState.tether) {
       const pct = Math.round(gameState.tether.tension * 100);
