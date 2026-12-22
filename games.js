@@ -6,6 +6,7 @@ const level1Btn = document.getElementById("level1Btn");
 const level2Btn = document.getElementById("level2Btn");
 const level3Btn = document.getElementById("level3Btn");
 const level4Btn = document.getElementById("level4Btn");
+const level5Btn = document.getElementById("level5Btn");
 
 function createStars(count) {
   return Array.from({ length: count }, () => ({
@@ -150,7 +151,23 @@ function startLevel(num) {
   gameState.polarityBlocks = createPolarityBlocks();
   gameState.hazards = num === 3 ? createCableHazards() : [];
 
-  if (num === 4) {
+  if (num === 5) {
+    gameState.hazards = createCableHazards().map((h) => ({
+      ...h,
+      vx: h.vx * 1.25,
+      vy: h.vy * 1.25,
+    }));
+    gameState.level = {
+      number: 5,
+      name: "Ultimate Tachometer Core",
+      bridgeDone: false,
+      coreCharge: 0,
+      timeLeft: 60,
+      failed: false,
+      targetRpm: 30,
+      complete: false,
+    };
+  } else if (num === 4) {
     gameState.hazards = createCableHazards();
     gameState.level = {
       number: 4,
@@ -308,6 +325,7 @@ function setupInput() {
   if (level2Btn) level2Btn.addEventListener("click", () => startLevel(2));
   if (level3Btn) level3Btn.addEventListener("click", () => startLevel(3));
   if (level4Btn) level4Btn.addEventListener("click", () => startLevel(4));
+  if (level5Btn) level5Btn.addEventListener("click", () => startLevel(5));
 
   canvas.addEventListener("mousemove", updateMousePosition);
 
@@ -786,6 +804,33 @@ function updateLevel4(deltaTime) {
   }
 }
 
+function updateLevel5(deltaTime) {
+  const lvl = gameState.level;
+  if (!lvl || lvl.number !== 5 || lvl.complete || lvl.failed) return;
+
+  lvl.timeLeft = Math.max(0, lvl.timeLeft - deltaTime);
+  if (lvl.timeLeft <= 0) {
+    lvl.failed = true;
+    return;
+  }
+
+  if (gameState.bridges.length >= 2) {
+    lvl.bridgeDone = true;
+  }
+
+  const radToRpm = 60 / (Math.PI * 2);
+  const driverRpm = Math.abs(gameState.flywheels.driver.angularVel * radToRpm);
+  if (driverRpm >= lvl.targetRpm) {
+    lvl.coreCharge = Math.min(1, lvl.coreCharge + deltaTime * 0.25);
+  } else {
+    lvl.coreCharge = Math.max(0, lvl.coreCharge - deltaTime * 0.08);
+  }
+
+  if (lvl.bridgeDone && lvl.coreCharge >= 1) {
+    lvl.complete = true;
+  }
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
@@ -798,6 +843,7 @@ function update(deltaTime) {
   if (gameState.screen !== "playing") return;
   updateLevelObjectives(deltaTime);
   updateLevel4(deltaTime);
+  updateLevel5(deltaTime);
 
   const { player, keys, mouse } = gameState;
   if (player.fireCooldown > 0) {
