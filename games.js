@@ -1,5 +1,47 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
+
+// Lightweight Web Audio synth for zero-dependency sound effects
+const sfx = {
+  ctx: null,
+  ensure() {
+    if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+  },
+  play(freq, endFreq, duration, type = "sine", gain = 0.08) {
+    this.ensure();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    g.gain.setValueAtTime(gain, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  },
+  shoot() { this.play(520, 180, 0.12, "triangle", 0.08); },
+  latch() { this.play(320, 640, 0.09, "square", 0.06); },
+  snap() { this.play(260, 55, 0.25, "sawtooth", 0.11); },
+  hit() { this.play(150, 45, 0.18, "sawtooth", 0.1); },
+  win() {
+    this.play(523, 659, 0.16, "triangle", 0.09);
+    setTimeout(() => this.play(659, 784, 0.18, "triangle", 0.09), 140);
+    setTimeout(() => this.play(784, 1046, 0.28, "triangle", 0.1), 280);
+  },
+  lose() {
+    this.play(240, 140, 0.22, "sawtooth", 0.08);
+    setTimeout(() => this.play(180, 90, 0.3, "sawtooth", 0.08), 180);
+  },
+};
 const mainMenu = document.getElementById("mainMenu");
 const startBtn = document.getElementById("startBtn");
 const level1Btn = document.getElementById("level1Btn");
@@ -105,6 +147,8 @@ const gameState = {
   score: 0,
   levelTimer: 0,
   hitCooldown: 0,
+  paused: false,
+  particles: [],
   flywheels: {
     // Coupled driver (left) and driven (right) flywheels
     driver: {
@@ -156,6 +200,8 @@ function startLevel(num) {
   gameState.score = 0;
   gameState.levelTimer = 0;
   gameState.hitCooldown = 0;
+  gameState.paused = false;
+  gameState.particles = [];
 
   if (num === 5) {
     gameState.hazards = createCableHazards().map((h) => ({
@@ -378,7 +424,14 @@ function setupInput() {
       fireHarpoon();
     }
     if (key === "r" && gameState.screen === "playing") {
-      releaseTether();
+      if (gameState.paused || (gameState.level && (gameState.level.complete || gameState.level.failed))) {
+        startLevel(gameState.level.number);
+      } else {
+        releaseTether();
+      }
+    }
+    if (key === "p" && gameState.screen === "playing") {
+      gameState.paused = !gameState.paused;
     }
     gameState.keys.add(key);
   });
@@ -902,16 +955,80 @@ function updateCollisions(deltaTime) {
   }
 }
 
+function spawnParticles(x, y, color, count = 10, speed = 120) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = speed * (0.4 + Math.random() * 0.8);
+    gameState.particles.push({
+      x,
+      y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s,
+      life: 0.35 + Math.random() * 0.35,
+      maxLife: 0.7,
+      radius: 1.5 + Math.random() * 2.5,
+      color,
+    });
+  }
+}
+
+function updateParticles(deltaTime) {
+  const list = gameState.particles;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const p = list[i];
+    p.x += p.vx * deltaTime;
+    p.y += p.vy * deltaTime;
+    p.life -= deltaTime;
+    if (p.life <= 0) list.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of gameState.particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPauseOverlay() {
+  if (!gameState.paused) return;
+  ctx.save();
+  ctx.fillStyle = "rgba(2, 6, 23, 0.65)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 32px system-ui, sans-serif";
+  ctx.fillText("PAUSED", canvas.width / 2, canvas.height / 2 - 12);
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "14px system-ui, sans-serif";
+  ctx.fillText("Press P to Resume · R to Restart · ESC for Menu", canvas.width / 2, canvas.height / 2 + 22);
+  ctx.restore();
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
+  if (gameState.paused) return;
+
   updateStars(deltaTime);
   updateEnvironment(deltaTime);
   updateFlywheels(deltaTime);
   updatePolarityBlocks(deltaTime);
   updateHazards(deltaTime);
   updateBrokenCables(deltaTime);
+  updateParticles(deltaTime);
 
   if (gameState.screen !== "playing") return;
+  if (gameState.player.thrusting && Math.random() < 0.45) {
+    const backX = gameState.player.x - Math.cos(gameState.player.angle) * 20;
+    const backY = gameState.player.y - Math.sin(gameState.player.angle) * 20;
+    spawnParticles(backX, backY, "#fb923c", 1, 55);
+  }
   gameState.levelTimer += deltaTime;
   updateCollisions(deltaTime);
   updateLevelObjectives(deltaTime);
@@ -1979,12 +2096,14 @@ function render() {
   if (gameState.screen === "playing") {
     drawTether();
     drawBrokenCables();
+    drawParticles();
     drawHarpoons();
     drawPlayer();
     drawReticle();
     drawTachometer();
     drawLevelPanel();
     drawHudBar();
+    drawPauseOverlay();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
