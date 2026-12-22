@@ -101,7 +101,10 @@ const gameState = {
   harpoons: [],
   tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension, snapTimer }
   brokenCables: [], // active cable breaking animations + spark bursts
-  hazards: [], // cable-snapping storm obstacles in Level 3
+  hazards: [], // cable-snapping storm obstacles in Level 3+
+  score: 0,
+  levelTimer: 0,
+  hitCooldown: 0,
   flywheels: {
     // Coupled driver (left) and driven (right) flywheels
     driver: {
@@ -150,6 +153,9 @@ function startLevel(num) {
   gameState.platforms = createFloatingPlatforms();
   gameState.polarityBlocks = createPolarityBlocks();
   gameState.hazards = num === 3 ? createCableHazards() : [];
+  gameState.score = 0;
+  gameState.levelTimer = 0;
+  gameState.hitCooldown = 0;
 
   if (num === 5) {
     gameState.hazards = createCableHazards().map((h) => ({
@@ -831,6 +837,71 @@ function updateLevel5(deltaTime) {
   }
 }
 
+function updateCollisions(deltaTime) {
+  const { player, polarityBlocks, hazards, platforms } = gameState;
+  if (gameState.hitCooldown > 0) {
+    gameState.hitCooldown = Math.max(0, gameState.hitCooldown - deltaTime);
+  }
+
+  // Player <-> Polarity block interaction (bump & push)
+  const playerRadius = 18;
+  for (const b of polarityBlocks) {
+    const dx = b.x - player.x;
+    const dy = b.y - player.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const minDist = playerRadius + b.size * 0.52;
+    if (dist < minDist) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const overlap = minDist - dist;
+      b.x += nx * overlap * 0.7;
+      b.y += ny * overlap * 0.7;
+      player.x -= nx * overlap * 0.3;
+      player.y -= ny * overlap * 0.3;
+
+      b.vx += nx * 160 * deltaTime * 8;
+      b.vy += ny * 160 * deltaTime * 8;
+      player.vx -= nx * 60 * deltaTime * 8;
+      player.vy -= ny * 60 * deltaTime * 8;
+    }
+  }
+
+  // Player <-> Floating platform soft bounce
+  for (const p of platforms) {
+    const py = getPlatformBobY(p);
+    const closestX = Math.max(p.x, Math.min(player.x, p.x + p.width));
+    const closestY = Math.max(py, Math.min(player.y, py + p.height));
+    const dx = player.x - closestX;
+    const dy = player.y - closestY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < playerRadius && dist > 0) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      player.x += nx * (playerRadius - dist);
+      player.y += ny * (playerRadius - dist);
+      player.vx += nx * 90;
+      player.vy += ny * 90;
+    }
+  }
+
+  // Player <-> Storm hazard collision (knockback + score penalty)
+  for (const hz of hazards) {
+    const dx = player.x - hz.x;
+    const dy = player.y - hz.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    if (dist < playerRadius + hz.radius && gameState.hitCooldown <= 0) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      player.vx = nx * 260;
+      player.vy = ny * 260;
+      hz.vx *= -1;
+      hz.vy *= -1;
+      gameState.score = Math.max(0, gameState.score - 15);
+      gameState.hitCooldown = 0.75;
+    }
+  }
+}
+
 function update(deltaTime) {
   gameState.elapsed += deltaTime;
   updateStars(deltaTime);
@@ -841,6 +912,8 @@ function update(deltaTime) {
   updateBrokenCables(deltaTime);
 
   if (gameState.screen !== "playing") return;
+  gameState.levelTimer += deltaTime;
+  updateCollisions(deltaTime);
   updateLevelObjectives(deltaTime);
   updateLevel4(deltaTime);
   updateLevel5(deltaTime);
@@ -1872,6 +1945,30 @@ function drawSplitLaneReactor() {
   ctx.restore();
 }
 
+function drawHudBar() {
+  const secs = Math.floor(gameState.levelTimer);
+  const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+  const ss = String(secs % 60).padStart(2, "0");
+
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(16, 12, 310, 26, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "bold 11px ui-monospace, monospace";
+  ctx.fillStyle = "#fde047";
+  ctx.fillText(`SCORE: ${gameState.score}`, 26, 29);
+  ctx.fillStyle = "#7dd3fc";
+  ctx.fillText(`TIME: ${mm}:${ss}`, 122, 29);
+  ctx.fillStyle = "#34d399";
+  ctx.fillText(`BRIDGES: ${gameState.bridges.length}`, 214, 29);
+  ctx.restore();
+}
+
 function render() {
   drawSpaceBackground();
   drawSplitLaneReactor();
@@ -1887,6 +1984,7 @@ function render() {
     drawReticle();
     drawTachometer();
     drawLevelPanel();
+    drawHudBar();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
