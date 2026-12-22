@@ -63,9 +63,12 @@ const gameState = {
   whales: createWhales(),
   platforms: createFloatingPlatforms(),
   harpoons: [],
+  tether: null, // { x, y, targetType, targetRef, offsetX, offsetY, restLength, tension }
   player: {
     x: canvas.width / 2,
     y: canvas.height - 90,
+    vx: 0,
+    vy: 0,
     width: 40,
     height: 44,
     speed: 280,
@@ -80,9 +83,12 @@ function startGame() {
   gameState.screen = "playing";
   gameState.player.x = canvas.width / 2;
   gameState.player.y = canvas.height - 90;
+  gameState.player.vx = 0;
+  gameState.player.vy = 0;
   gameState.player.angle = -Math.PI / 2;
   gameState.player.fireCooldown = 0;
   gameState.harpoons = [];
+  gameState.tether = null;
   mainMenu.classList.add("hidden");
 }
 
@@ -92,6 +98,7 @@ function showMenu() {
   gameState.mouse.leftDown = false;
   gameState.mouse.rightDown = false;
   gameState.harpoons = [];
+  gameState.tether = null;
   mainMenu.classList.remove("hidden");
 }
 
@@ -104,14 +111,25 @@ function updateMousePosition(event) {
   gameState.mouse.active = true;
 }
 
+function releaseTether() {
+  if (!gameState.tether) return;
+  gameState.tether = null;
+}
+
 function fireHarpoon() {
   const { player, harpoons } = gameState;
+  // Pressing fire while tethered releases the cable
+  if (gameState.tether) {
+    releaseTether();
+    player.fireCooldown = 0.2;
+    return;
+  }
   if (player.fireCooldown > 0) return;
 
   const noseDist = 24;
   const startX = player.x + Math.cos(player.angle) * noseDist;
   const startY = player.y + Math.sin(player.angle) * noseDist;
-  const speed = 640;
+  const speed = 680;
 
   harpoons.push({
     x: startX,
@@ -120,7 +138,7 @@ function fireHarpoon() {
     vy: Math.sin(player.angle) * speed,
     angle: player.angle,
     state: "out", // "out" | "retract"
-    maxRange: 300,
+    maxRange: 340,
     distance: 0,
   });
 
@@ -154,6 +172,16 @@ function setupInput() {
     }
   });
 
+  canvas.addEventListener("wheel", (event) => {
+    if (gameState.screen !== "playing" || !gameState.tether) return;
+    event.preventDefault();
+    const step = event.deltaY > 0 ? 18 : -18;
+    gameState.tether.restLength = Math.max(
+      60,
+      Math.min(360, gameState.tether.restLength + step)
+    );
+  }, { passive: false });
+
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (key === "escape" && gameState.screen === "playing") {
@@ -163,6 +191,9 @@ function setupInput() {
     if (key === " " && gameState.screen === "playing") {
       event.preventDefault();
       fireHarpoon();
+    }
+    if (key === "r" && gameState.screen === "playing") {
+      releaseTether();
     }
     gameState.keys.add(key);
   });
@@ -200,6 +231,48 @@ function updateEnvironment(deltaTime) {
   }
 }
 
+function getPlatformBobY(p) {
+  return p.y + Math.sin(gameState.elapsed * 1.6 + p.phase) * 5;
+}
+
+function getWhaleBobY(whale) {
+  return whale.y + Math.sin(gameState.elapsed * 1.4 + whale.phase) * 9;
+}
+
+function checkHarpoonAnchor(h) {
+  // Check floating cloud docks
+  for (const p of gameState.platforms) {
+    const py = getPlatformBobY(p);
+    if (h.x >= p.x && h.x <= p.x + p.width && h.y >= py && h.y <= py + p.height + 8) {
+      return {
+        targetType: "platform",
+        targetRef: p,
+        offsetX: h.x - p.x,
+        offsetY: h.y - py,
+      };
+    }
+  }
+
+  // Check sky-whales
+  for (const whale of gameState.whales) {
+    const wy = getWhaleBobY(whale);
+    const rx = 56 * whale.scale;
+    const ry = 24 * whale.scale;
+    const nx = (h.x - whale.x) / rx;
+    const ny = (h.y - wy) / ry;
+    if (nx * nx + ny * ny <= 1) {
+      return {
+        targetType: "whale",
+        targetRef: whale,
+        offsetX: h.x - whale.x,
+        offsetY: h.y - wy,
+      };
+    }
+  }
+
+  return null;
+}
+
 function updateHarpoons(deltaTime) {
   const { player, harpoons } = gameState;
   const retractSpeed = 760;
@@ -212,6 +285,20 @@ function updateHarpoons(deltaTime) {
       h.x += stepX;
       h.y += stepY;
       h.distance += Math.hypot(stepX, stepY);
+
+      const anchor = checkHarpoonAnchor(h);
+      if (anchor) {
+        const dist = Math.hypot(h.x - player.x, h.y - player.y);
+        gameState.tether = {
+          x: h.x,
+          y: h.y,
+          ...anchor,
+          restLength: Math.max(60, dist),
+          tension: 0,
+        };
+        harpoons.splice(i, 1);
+        continue;
+      }
 
       const outOfBounds =
         h.x < 0 || h.x > canvas.width || h.y < 0 || h.y > canvas.height;
@@ -229,6 +316,57 @@ function updateHarpoons(deltaTime) {
         h.y += (dy / dist) * retractSpeed * deltaTime;
       }
     }
+  }
+}
+
+function updateTether(deltaTime) {
+  const tether = gameState.tether;
+  const { player, keys } = gameState;
+  if (!tether) return;
+
+  // Keep anchor locked to moving platform or sky-whale
+  if (tether.targetType === "platform") {
+    tether.x = tether.targetRef.x + tether.offsetX;
+    tether.y = getPlatformBobY(tether.targetRef) + tether.offsetY;
+  } else if (tether.targetType === "whale") {
+    tether.x = tether.targetRef.x + tether.offsetX;
+    tether.y = getWhaleBobY(tether.targetRef) + tether.offsetY;
+  }
+
+  // Winch reel controls: Q reels in, E lets cable out
+  const winchSpeed = 160;
+  if (keys.has("q")) {
+    tether.restLength = Math.max(55, tether.restLength - winchSpeed * deltaTime);
+  }
+  if (keys.has("e")) {
+    tether.restLength = Math.min(360, tether.restLength + winchSpeed * deltaTime);
+  }
+
+  const dx = tether.x - player.x;
+  const dy = tether.y - player.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const nx = dx / dist;
+  const ny = dy / dist;
+
+  // Spring-damper tension physics when stretched beyond rest length
+  const stretch = dist - tether.restLength;
+  if (stretch > 0) {
+    const springK = 14;
+    const damping = 3.2;
+    const radialVel = player.vx * nx + player.vy * ny;
+    const force = stretch * springK - radialVel * damping;
+
+    player.vx += nx * force * deltaTime;
+    player.vy += ny * force * deltaTime;
+
+    tether.tension = Math.min(1, stretch / 110);
+  } else {
+    tether.tension = Math.max(0, tether.tension - deltaTime * 3);
+  }
+
+  // Snap cable if over-stretched wildly
+  if (stretch > 190) {
+    releaseTether();
   }
 }
 
@@ -267,23 +405,43 @@ function update(deltaTime) {
   }
 
   player.thrusting = dx !== 0 || dy !== 0;
-  player.x += dx * player.speed * deltaTime;
-  player.y += dy * player.speed * deltaTime;
+
+  // Apply thrust acceleration and damping for smooth cable swinging
+  const accel = 980;
+  player.vx += dx * accel * deltaTime;
+  player.vy += dy * accel * deltaTime;
+
+  const drag = Math.exp(-3.2 * deltaTime);
+  player.vx *= drag;
+  player.vy *= drag;
+
+  updateTether(deltaTime);
+
+  player.x += player.vx * deltaTime;
+  player.y += player.vy * deltaTime;
 
   // Keep player inside canvas bounds
   const pad = 24;
-  player.x = Math.max(pad, Math.min(canvas.width - pad, player.x));
-  player.y = Math.max(pad, Math.min(canvas.height - pad, player.y));
+  if (player.x < pad) {
+    player.x = pad;
+    player.vx = Math.max(0, player.vx);
+  } else if (player.x > canvas.width - pad) {
+    player.x = canvas.width - pad;
+    player.vx = Math.min(0, player.vx);
+  }
+  if (player.y < pad) {
+    player.y = pad;
+    player.vy = Math.max(0, player.vy);
+  } else if (player.y > canvas.height - pad) {
+    player.y = canvas.height - pad;
+    player.vy = Math.min(0, player.vy);
+  }
 
   // Aim ship toward mouse cursor
   if (mouse.active) {
     player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
   } else if (player.thrusting) {
     player.angle = Math.atan2(dy, dx);
-  }
-
-  if (mouse.leftDown && player.fireCooldown <= 0) {
-    fireHarpoon();
   }
 
   updateHarpoons(deltaTime);
@@ -629,16 +787,81 @@ function drawReticle() {
   ctx.restore();
 }
 
+function drawTether() {
+  const tether = gameState.tether;
+  const { player } = gameState;
+  if (!tether) return;
+
+  const dx = tether.x - player.x;
+  const dy = tether.y - player.y;
+  const dist = Math.hypot(dx, dy);
+  const slack = Math.max(0, tether.restLength - dist);
+
+  // Cable color reflects tension: cyan -> amber -> red
+  let color = "#38bdf8";
+  if (tether.tension > 0.65) {
+    color = "#ef4444";
+  } else if (tether.tension > 0.3) {
+    color = "#f59e0b";
+  }
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5 + tether.tension * 1.5;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8 + tether.tension * 10;
+
+  ctx.beginPath();
+  ctx.moveTo(player.x, player.y);
+  if (slack > 2) {
+    // Subtle catenary sag when cable is slack
+    const mx = (player.x + tether.x) / 2;
+    const my = (player.y + tether.y) / 2 + Math.min(36, slack * 0.45);
+    ctx.quadraticCurveTo(mx, my, tether.x, tether.y);
+  } else {
+    // Subtle vibration under high tension
+    const jitter = tether.tension * 2.5;
+    const mx = (player.x + tether.x) / 2 + (Math.random() - 0.5) * jitter;
+    const my = (player.y + tether.y) / 2 + (Math.random() - 0.5) * jitter;
+    ctx.quadraticCurveTo(mx, my, tether.x, tether.y);
+  }
+  ctx.stroke();
+
+  // Anchor clamp ring
+  ctx.fillStyle = "#e0f2fe";
+  ctx.beginPath();
+  ctx.arc(tether.x, tether.y, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function render() {
   drawSpaceBackground();
 
   if (gameState.screen === "playing") {
+    drawTether();
     drawHarpoons();
     drawPlayer();
     drawReticle();
     ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
     ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText("WASD/Arrows: Fly · Mouse: Aim · Click/Space: Harpoon · Right-Click: Steer · ESC: Menu", 16, 26);
+    ctx.fillText(
+      "WASD: Fly · Click/Space: Harpoon/Release · Q/E or Wheel: Winch · R: Detach · ESC: Menu",
+      16,
+      26
+    );
+
+    if (gameState.tether) {
+      const pct = Math.round(gameState.tether.tension * 100);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillRect(16, 38, 160, 12);
+      ctx.fillStyle =
+        pct > 65 ? "#ef4444" : pct > 30 ? "#f59e0b" : "#38bdf8";
+      ctx.fillRect(16, 38, 1.6 * pct, 12);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText(`Cable Tension: ${pct}%`, 184, 48);
+    }
   }
 }
 
