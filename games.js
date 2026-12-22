@@ -1702,14 +1702,45 @@ function drawLevelPanel() {
   ctx.font = "bold 11px system-ui, sans-serif";
   ctx.fillText(`LEVEL ${lvl.number}: ${lvl.name.toUpperCase()}`, x + 12, y + 20);
 
-  const items = [
-    { done: lvl.movedDone, text: "Fly ship (WASD / Arrows)" },
-    { done: lvl.harpoonDone, text: "Latch harpoon (Click / Space)" },
-    {
-      done: lvl.flywheelDone,
-      text: `Spin flywheels 18+ RPM (${Math.round(lvl.flywheelCharge * 100)}%)`,
-    },
-  ];
+  const items =
+    lvl.number === 5
+      ? [
+          { done: lvl.bridgeDone, text: "Form 2+ stable bridges (+ & −)" },
+          { done: lvl.coreCharge >= 1, text: `Hold ${lvl.targetRpm || 30}+ RPM (${Math.round(lvl.coreCharge * 100)}%)` },
+          { done: !lvl.failed && lvl.timeLeft > 0, text: `Time left: ${Math.max(0, lvl.timeLeft).toFixed(1)}s` },
+        ]
+      : lvl.number === 4
+      ? [
+          { done: lvl.upperCharge >= 1, text: `Upper lane charge (${Math.round(lvl.upperCharge * 100)}%)` },
+          { done: lvl.lowerCharge >= 1, text: `Lower lane charge (${Math.round(lvl.lowerCharge * 100)}%)` },
+          { done: !lvl.failed && lvl.timeLeft > 0, text: `Time left: ${Math.max(0, lvl.timeLeft).toFixed(1)}s` },
+        ]
+      : lvl.number === 3
+      ? [
+          { done: lvl.harpoonDone, text: "Latch onto a moving dock" },
+          { done: lvl.bridgeCrossedDone, text: "Cross a bridge in turbulence" },
+          {
+            done: lvl.flywheelDone,
+            text: `Push flywheels ${lvl.targetRpm || 28}+ RPM (${Math.round(lvl.flywheelCharge * 100)}%)`,
+          },
+        ]
+      : lvl.number === 2
+      ? [
+          { done: lvl.bridgeBuiltDone, text: "Form a stable bridge (+ & −)" },
+          { done: lvl.bridgeCrossedDone, text: "Cross the stable bridge" },
+          {
+            done: lvl.flywheelDone,
+            text: `Spin flywheels ${lvl.targetRpm || 22}+ RPM (${Math.round(lvl.flywheelCharge * 100)}%)`,
+          },
+        ]
+      : [
+          { done: lvl.movedDone, text: "Fly ship (WASD / Arrows)" },
+          { done: lvl.harpoonDone, text: "Latch harpoon (Click / Space)" },
+          {
+            done: lvl.flywheelDone,
+            text: `Spin flywheels ${lvl.targetRpm || 18}+ RPM (${Math.round(lvl.flywheelCharge * 100)}%)`,
+          },
+        ];
 
   ctx.font = "11px system-ui, sans-serif";
   items.forEach((item, idx) => {
@@ -1718,10 +1749,26 @@ function drawLevelPanel() {
     ctx.fillText(`${item.done ? "✓" : "○"} ${item.text}`, x + 12, iy);
   });
 
-  // Celebration banner when Level 1 is cleared
+  // Win / Fail banner for the current level
   if (lvl.complete) {
-    ctx.fillStyle = "rgba(6, 78, 59, 0.9)";
+    ctx.fillStyle = "rgba(6, 78, 59, 0.92)";
     ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(canvas.width / 2 - 155, 20, 310, 44, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ecfdf5";
+    ctx.font = "bold 15px system-ui, sans-serif";
+    ctx.fillText(`★ LEVEL ${lvl.number} COMPLETE! ★`, canvas.width / 2, 41);
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText(`${lvl.name} cleared — ESC for Menu`, canvas.width / 2, 56);
+  } else if (lvl.failed) {
+    ctx.fillStyle = "rgba(127, 29, 29, 0.92)";
+    ctx.strokeStyle = "#ef4444";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(canvas.width / 2 - 140, 20, 280, 44, 10);
@@ -1729,12 +1776,12 @@ function drawLevelPanel() {
     ctx.stroke();
 
     ctx.textAlign = "center";
-    ctx.fillStyle = "#ecfdf5";
+    ctx.fillStyle = "#fef2f2";
     ctx.font = "bold 15px system-ui, sans-serif";
-    ctx.fillText("★ LEVEL 1 COMPLETE! ★", canvas.width / 2, 41);
+    ctx.fillText("TIME EXPIRED — LEVEL FAILED", canvas.width / 2, 41);
     ctx.font = "11px system-ui, sans-serif";
-    ctx.fillStyle = "#a7f3d0";
-    ctx.fillText("Calm Cloud Dock mastered — ESC for Menu", canvas.width / 2, 56);
+    ctx.fillStyle = "#fecaca";
+    ctx.fillText("Press ESC for Menu to retry", canvas.width / 2, 56);
   }
 
   ctx.restore();
